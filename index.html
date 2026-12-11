@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>星空圣诞树</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 20%, #18335d 0, #091329 38%, #030711 72%, #01030a 100%);
+      font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+    }
+    canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
+    #sky { touch-action: none; cursor: pointer; }
+    #sky.dragging { cursor: grabbing; }
+    .aurora {
+      position: fixed;
+      inset: -30%;
+      background: conic-gradient(from 180deg at 50% 50%, transparent, rgba(80, 180, 255, .06), transparent, rgba(120, 255, 210, .05), transparent);
+      filter: blur(30px);
+      animation: aurora 18s linear infinite;
+      pointer-events: none;
+    }
+    @keyframes aurora { to { transform: rotate(360deg); } }
+    .title {
+      position: fixed;
+      z-index: 3;
+      top: 5%;
+      left: 50%;
+      transform: translateX(-50%);
+      width: max-content;
+      max-width: calc(100vw - 24px);
+      color: #fff9dc;
+      font-size: clamp(15px, 4vw, 48px);
+      font-weight: 300;
+      letter-spacing: .12em;
+      text-indent: .12em;
+      white-space: nowrap;
+      text-align: center;
+      text-shadow: 0 0 12px rgba(255, 236, 166, .85), 0 0 36px rgba(255, 184, 80, .45);
+      animation: glow 3s ease-in-out infinite;
+      pointer-events: none;
+    }
+    .title small {
+      display: block;
+      margin-top: 12px;
+      font-size: clamp(11px, 1.2vw, 16px);
+      letter-spacing: .5em;
+      color: #bdd7ff;
+    }
+    @keyframes glow { 50% { filter: brightness(1.18); } }
+    .hint {
+      position: fixed;
+      z-index: 4;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      color: rgba(220, 235, 255, .65);
+      width: max-content;
+      max-width: calc(100vw - 24px);
+      font-size: clamp(10px, 2.5vw, 12px);
+      letter-spacing: .08em;
+      pointer-events: none;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div class="aurora"></div>
+  <canvas id="sky" aria-label="可交互的星空圣诞树"></canvas>
+  <div class="title">MERRY CHRISTMAS<small>星空下的祝福</small></div>
+  <div class="hint">点击星空，让星辰汇聚成树 · 拖动旋转 · 再次点击散开</div>
+
+  <script>
+    const canvas = document.getElementById('sky');
+    const ctx = canvas.getContext('2d');
+    let w, h, dpr;
+    let stars = [], backgroundStars = [], giftStars = [], snow = [];
+    let progress = 0, formTarget = 0;
+    let rotation = .42, rotationVelocity = 0, cosRotation = Math.cos(.42), sinRotation = Math.sin(.42);
+    let drag = null;
+    let lastFrame = 0;
+    let sleigh = null, nextSleigh = 0;
+    let quality = 1, averageFrameCost = 0;
+    const camera = 1100;
+
+    function resize() {
+      dpr = Math.min(window.devicePixelRatio || 1, 1.25);
+      w = innerWidth; h = innerHeight;
+      canvas.width = w * dpr; canvas.height = h * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const count = Math.min(1050, Math.max(720, Math.floor(w * h / 900)));
+      const spiralCount = Math.floor(count * .4);
+      const treeHeight = Math.min(h * .52, 540);
+      const treeRadius = Math.min(treeHeight * .36, w * .32);
+      stars = Array.from({ length: count }, (_, i) => {
+        const spiral = i < spiralCount;
+        const t = spiral ? (i + Math.random() * .8) / spiralCount : Math.random();
+        const angle = spiral
+          ? t * Math.PI * 15 + (Math.random() - .5) * .16
+          : Math.random() * Math.PI * 2;
+        const branch = .84 + .16 * Math.cos(t * Math.PI * 16 + angle * .35);
+        const shell = Math.random() < .72 ? .78 + Math.random() * .22 : .2 + Math.random() * .55;
+        const radius = treeRadius * (.035 + t * .92) *
+          (spiral ? .96 + Math.random() * .04 : shell * branch);
+        const hueRoll = Math.random();
+        const hue = hueRoll < .74 ? 195 + Math.random() * 32
+          : hueRoll < .92 ? 36 + Math.random() * 20
+            : 265 + Math.random() * 28;
+        const saturation = 45 + Math.random() * 48;
+        const lightness = 76 + Math.random() * 19;
+        return {
+          x: Math.random() * w,
+          y: Math.random() * h,
+          tx: Math.cos(angle) * radius,
+          ty: treeHeight * (1 - t) + (Math.random() - .5) * treeHeight * .012,
+          tz: Math.sin(angle) * radius,
+          phase: Math.random() * Math.PI * 2,
+          size: .8 + Math.random() * 1.7,
+          hue,
+          color: `hsl(${hue} ${saturation}% ${lightness}%)`,
+          sparkle: Math.random() > .83,
+          delay: spiral ? t * .12 : Math.random() * .12
+        };
+      });
+      backgroundStars = Array.from({ length: Math.min(260, Math.max(180, Math.floor(w * h / 3500))) }, () => ({
+        x: Math.random() * w, y: Math.random() * h,
+        size: .45 + Math.random() * 1.25,
+        phase: Math.random() * Math.PI * 2,
+        color: Math.random() > .8 ? '#ffe4a0' : '#c9e6ff'
+      }));
+      snow = Array.from({ length: 60 }, () => ({
+        x: Math.random() * w, y: Math.random() * h,
+        size: .5 + Math.random() * 1.25,
+        speed: .18 + Math.random() * .52,
+        drift: (Math.random() - .5) * .3,
+        phase: Math.random() * Math.PI * 2
+      }));
+
+      giftStars = [];
+      const boxCenters = [-treeRadius * .64, 0, treeRadius * .64];
+      const boxScales = [.82, 1, .74];
+      const boxHues = [350, 44, 190];
+      function addGiftStar(x, y, z, hue, size = .8 + Math.random() * 1.25, glow = Math.random() > .9 ? 3 : 0) {
+        giftStars.push({
+          x, y, z, hue, color: `hsl(${hue} 88% 78%)`,
+          size, glow,
+          phase: Math.random() * Math.PI * 2
+        });
+      }
+      for (let box = 0; box < boxCenters.length; box++) {
+        const scale = boxScales[box];
+        const halfW = treeRadius * .29 * scale;
+        const halfH = treeHeight * .105 * scale;
+        const halfD = treeRadius * .22 * scale;
+        const centerX = boxCenters[box];
+        const centerY = -treeHeight * .12;
+        const corners = [
+          [-halfW, centerY - halfH, -halfD], [halfW, centerY - halfH, -halfD],
+          [halfW, centerY + halfH, -halfD], [-halfW, centerY + halfH, -halfD],
+          [-halfW, centerY - halfH, halfD], [halfW, centerY - halfH, halfD],
+          [halfW, centerY + halfH, halfD], [-halfW, centerY + halfH, halfD]
+        ];
+        const edges = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
+        for (const [from, to] of edges) {
+          for (let step = 0; step <= 2; step++) {
+            const t = step / 2;
+            const a = corners[from], b = corners[to];
+            addGiftStar(
+              centerX + a[0] + (b[0] - a[0]) * t,
+              a[1] + (b[1] - a[1]) * t,
+              a[2] + (b[2] - a[2]) * t,
+              boxHues[box]
+            );
+          }
+        }
+        const lidY = centerY + halfH;
+        const lidHalfW = halfW * 1.2;
+        const lidHalfD = halfD * 1.2;
+        const lidThickness = halfH * .17;
+        const lidCorners = [
+          [-lidHalfW, lidY, -lidHalfD], [lidHalfW, lidY, -lidHalfD],
+          [lidHalfW, lidY + lidThickness, -lidHalfD], [-lidHalfW, lidY + lidThickness, -lidHalfD],
+          [-lidHalfW, lidY, lidHalfD], [lidHalfW, lidY, lidHalfD],
+          [lidHalfW, lidY + lidThickness, lidHalfD], [-lidHalfW, lidY + lidThickness, lidHalfD]
+        ];
+        for (const [from, to] of edges) {
+          for (let step = 0; step <= 1; step++) {
+            const t = step;
+            const a = lidCorners[from], b = lidCorners[to];
+            addGiftStar(centerX + a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, boxHues[box] + 8);
+          }
+        }
+
+        for (let step = -1; step <= 1; step++) {
+          const t = step;
+          addGiftStar(centerX + halfW * t, centerY, halfD * 1.015, 48);
+          addGiftStar(centerX, centerY + halfH * t, halfD * 1.015, 48);
+          addGiftStar(centerX + lidHalfW * t, lidY + lidThickness * 1.02, 0, 48);
+          addGiftStar(centerX, lidY + lidThickness * 1.02, lidHalfD * t, 48);
+        }
+        for (let i = 0; i < 12; i++) {
+          addGiftStar(
+            centerX + (Math.random() * 2 - 1) * halfW * .78,
+            centerY + (Math.random() * 2 - 1) * halfH * .72,
+            halfD * 1.025,
+            boxHues[box] + (i % 3) * 5,
+            .9 + Math.random() * .7,
+            i % 4 === 0 ? 2 : 0
+          );
+        }
+
+        const bowY = lidY + lidThickness * 1.05;
+        for (const side of [-1, 1]) {
+          for (let step = 0; step < 6; step++) {
+            const angle = step / 6 * Math.PI * 2;
+            const x = centerX + side * halfW * .2 + Math.cos(angle) * halfW * .27;
+            const y = bowY + halfH * .32 + Math.sin(angle) * halfH * .24;
+            const z = Math.sin(angle) * halfD * .16 + halfD * .08;
+            addGiftStar(x, y, z, boxHues[box] + 10, 1.65, 2);
+          }
+          for (let step = 0; step <= 2; step++) {
+            const t = step / 2;
+            addGiftStar(
+              centerX + side * (halfW * .18 + halfW * .28 * t),
+              bowY + halfH * (.2 - t * .62),
+              halfD * (.1 + t * .45),
+              boxHues[box] + 10,
+              1.35,
+              1.5
+            );
+          }
+        }
+        addGiftStar(centerX, bowY + halfH * .28, halfD * .14, 48, 3.2, 12);
+      }
+    }
+
+    function smoothstep(value) {
+      const x = Math.max(0, Math.min(1, value));
+      return x * x * (3 - 2 * x);
+    }
+
+    function project(x, y, z, centerX, baseY) {
+      const rotatedX = x * cosRotation + z * sinRotation;
+      const rotatedZ = -x * sinRotation + z * cosRotation;
+      const scale = camera / (camera - rotatedZ);
+      return { x: centerX + rotatedX * scale, y: baseY - y * scale, z: rotatedZ };
+    }
+
+    function drawStar(x, y, size, color, alpha, angle, glow) {
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = color;
+      ctx.shadowColor = glow ? color : 'transparent';
+      ctx.shadowBlur = glow;
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = angle + i * Math.PI / 4 - Math.PI / 2;
+        const radius = i % 2 === 0 ? size : size * .2;
+        const px = x + Math.cos(a) * radius;
+        const py = y + Math.sin(a) * radius;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.globalAlpha = 1;
+    }
+
+    function drawGreatStar(x, y, radius, alpha, time) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(time * .00012);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = '#fff2a8';
+      ctx.shadowColor = '#ffc943';
+      ctx.shadowBlur = 28;
+      ctx.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const angle = i * Math.PI / 5 - Math.PI / 2;
+        const r = i % 2 === 0 ? radius : radius * .38;
+        if (i === 0) ctx.moveTo(Math.cos(angle) * r, Math.sin(angle) * r);
+        else ctx.lineTo(Math.cos(angle) * r, Math.sin(angle) * r);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function drawSleigh(time) {
+      if (!formTarget || progress < .985) {
+        sleigh = null;
+        return;
+      }
+      if (!sleigh && time >= nextSleigh) {
+        sleigh = { start: time };
+        nextSleigh = time + 5000;
+      }
+      if (!sleigh) return;
+      const q = (time - sleigh.start) / 2700;
+      if (q >= 1) {
+        sleigh = null;
+        return;
+      }
+      const arc = value => ({
+        x: -w * .12 + value * w * 1.24,
+        y: h * .27 - Math.sin(value * Math.PI) * h * .1
+      });
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 12; i >= 0; i--) {
+        const trailQ = q - i * .014;
+        if (trailQ < 0) continue;
+        const p = arc(trailQ);
+        drawStar(p.x, p.y, 1.5 - i * .065, '#ffe8a6', (1 - i / 14) * .8, time * .002 + i, 5);
+      }
+      const p = arc(q);
+      const unit = Math.max(8, Math.min(w, h) * .018);
+      const nodes = [
+        [-3.1, .45], [-2.7, .45], [-2.2, .45], [-1.6, .45], [-1, .45],
+        [-2.9, .18], [-2.4, .05], [-1.9, -.12], [-1.55, -.62], [-1.55, -.88],
+        [-.2, .05], [.35, -.12], [.65, -.42], [.9, -.5], [1.05, -.68], [1.28, -.8],
+        [.48, .0], [.35, .58], [.75, .58], [.95, .05], [1.45, .05], [1.7, .5], [1.9, .05],
+        [1.6, -.62], [1.72, -.94], [1.98, -1.08], [2.03, -.78], [2.35, -1.02],
+        [2.15, .55], [2.4, .14], [2.65, .05], [2.85, -.2], [3.08, -.3], [3.22, -.48],
+        [2.55, .0], [2.4, .58], [2.82, .58], [2.96, .05], [3.38, .05],
+        [3.1, -.42], [3.28, -.72], [3.55, -.88], [3.62, -.6], [3.9, -.84]
+      ];
+      const lines = [
+        [0, 4], [0, 5], [5, 6], [6, 7], [7, 8], [8, 9], [6, 10], [10, 11],
+        [12, 13], [13, 14], [14, 15], [12, 16], [16, 17], [17, 18], [18, 19], [19, 20], [20, 21], [21, 22], [13, 23], [23, 24], [24, 25], [23, 26], [26, 27],
+        [28, 29], [29, 30], [30, 31], [31, 32], [32, 33], [30, 34], [34, 35], [35, 36], [36, 37], [37, 38], [31, 39], [39, 40], [40, 41], [40, 42], [42, 43]
+      ];
+      ctx.strokeStyle = 'rgba(255,223,150,.9)';
+      ctx.lineWidth = 1.35;
+      ctx.shadowColor = '#ffd36e';
+      ctx.shadowBlur = 8;
+      ctx.beginPath();
+      for (const [from, to] of lines) {
+        ctx.moveTo(p.x + nodes[from][0] * unit, p.y + nodes[from][1] * unit);
+        ctx.lineTo(p.x + nodes[to][0] * unit, p.y + nodes[to][1] * unit);
+      }
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      for (let i = 0; i < nodes.length; i++) {
+        drawStar(p.x + nodes[i][0] * unit, p.y + nodes[i][1] * unit, i % 5 === 0 ? 2.8 : 1.7, '#fff0bd', .9, time * .001 + i, i % 5 === 0 ? 9 : 3);
+      }
+      ctx.globalCompositeOperation = 'source-over';
+    }
+
+    function frame(time) {
+      const frameStart = performance.now();
+      const dt = lastFrame ? Math.min(time - lastFrame, 50) : 16;
+      lastFrame = time;
+      progress += (formTarget - progress) * (1 - Math.exp(-dt * 2.4));
+      ctx.clearRect(0, 0, w, h);
+
+      if (!drag) {
+        if (progress > .9) rotation += dt * .00012;
+        rotation += rotationVelocity * dt / 16;
+        rotationVelocity *= Math.pow(.94, dt / 16);
+        if (Math.abs(rotationVelocity) < .00008) rotationVelocity = 0;
+      }
+      cosRotation = Math.cos(rotation);
+      sinRotation = Math.sin(rotation);
+
+      const centerX = w / 2;
+      const baseY = h * .79;
+      const treeHeight = Math.min(h * .52, 540);
+      const treeRadius = Math.min(treeHeight * .36, w * .32);
+      const gather = smoothstep(progress / .42);
+      const formationAlpha = smoothstep((progress - .66) / .34);
+      const backgroundStride = quality < .72 ? 2 : 1;
+      const starStride = quality < .58 ? 2 : 1;
+
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < backgroundStars.length; i += backgroundStride) {
+        const star = backgroundStars[i];
+        const twinkle = .42 + .36 * Math.sin(time * .001 + star.phase);
+        drawStar(star.x, star.y, star.size, star.color, twinkle, star.phase, star.size > 1.35 ? 4 : 0);
+      }
+
+      for (let i = 0; i < stars.length; i += starStride) {
+        const star = stars[i];
+        const projected = project(star.tx, star.ty, star.tz, centerX, baseY);
+        const formation = smoothstep((progress - .27 - star.delay) / .73);
+        const orbit = Math.sin(progress * Math.PI) * treeRadius * .1;
+        const orbitAngle = star.phase + progress * Math.PI * 5;
+        const gatheredX = centerX + Math.cos(orbitAngle) * orbit;
+        const gatheredY = baseY - treeHeight * .48 + Math.sin(orbitAngle) * orbit * .55;
+        const startX = star.x + (gatheredX - star.x) * gather;
+        const startY = star.y + (gatheredY - star.y) * gather;
+        const x = startX + (projected.x - startX) * formation;
+        const y = startY + (projected.y - startY) * formation;
+        const twinkle = .58 + .42 * Math.sin(time * .0017 + star.phase);
+        const size = star.size * (.82 + twinkle * .3);
+        const alpha = (.48 + twinkle * .5) * (.72 + formation * .28);
+        drawStar(x, y, size, star.color, alpha, star.phase + (formation > .1 ? time * .0001 : 0), star.sparkle ? 5 * alpha : 0);
+      }
+
+      if (formationAlpha > 0) {
+        for (const gift of giftStars) {
+          const p = project(gift.x, gift.y, gift.z, centerX, baseY);
+          const twinkle = .55 + .45 * Math.sin(time * .002 + gift.phase);
+          drawStar(p.x, p.y, gift.size * (.85 + twinkle * .25), gift.color, formationAlpha * (.55 + twinkle * .4), gift.phase, gift.glow * formationAlpha);
+        }
+      }
+
+      const treeTop = project(0, treeHeight * 1.055, 0, centerX, baseY);
+      if (formationAlpha > 0) drawGreatStar(treeTop.x, treeTop.y, Math.max(22, treeHeight * .09), formationAlpha, time);
+
+      if (progress > .94 && formTarget) {
+        for (const flake of snow) {
+          flake.y += flake.speed * (dt / 16);
+          flake.x += (flake.drift + Math.sin(time * .0005 + flake.phase) * .22) * (dt / 16);
+          if (flake.y > h + 4) { flake.y = -4; flake.x = Math.random() * w; }
+          if (flake.x < -4) flake.x = w + 4;
+          if (flake.x > w + 4) flake.x = -4;
+          drawStar(flake.x, flake.y, flake.size, '#dff4ff', formationAlpha * .72, flake.phase, 1.5);
+        }
+      }
+      drawSleigh(time);
+      ctx.globalCompositeOperation = 'source-over';
+      const frameCost = performance.now() - frameStart;
+      averageFrameCost = averageFrameCost ? averageFrameCost * .9 + frameCost * .1 : frameCost;
+      if (averageFrameCost > 18) quality = Math.max(.5, quality - .08);
+      else if (averageFrameCost < 12) quality = Math.min(1, quality + .025);
+      requestAnimationFrame(frame);
+    }
+
+    canvas.addEventListener('pointerdown', e => {
+      drag = { id: e.pointerId, x: e.clientX, lastX: e.clientX, moved: false };
+      canvas.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    });
+    canvas.addEventListener('pointermove', e => {
+      if (!drag || drag.id !== e.pointerId) return;
+      const dx = e.clientX - drag.lastX;
+      if (Math.abs(e.clientX - drag.x) > 3) drag.moved = true;
+      if (progress > .32 || formTarget > 0) {
+        rotationVelocity = dx * .008;
+        rotation += dx * .008;
+        canvas.classList.add('dragging');
+      }
+      drag.lastX = e.clientX;
+    });
+    function endPointer(e) {
+      if (!drag || drag.id !== e.pointerId) return;
+      if (e.type === 'pointerup' && !drag.moved) formTarget = formTarget ? 0 : 1;
+      if (!formTarget) {
+        sleigh = null;
+        nextSleigh = 0;
+      }
+      drag = null;
+      canvas.classList.remove('dragging');
+    }
+    canvas.addEventListener('pointerup', endPointer);
+    canvas.addEventListener('pointercancel', endPointer);
+    canvas.addEventListener('lostpointercapture', endPointer);
+    addEventListener('resize', resize);
+    resize(); requestAnimationFrame(frame);
+  </script>
+</body>
+</html>
